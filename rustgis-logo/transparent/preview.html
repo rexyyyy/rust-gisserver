@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>gisserver 透明图标预览</title>
+<style>
+ body{margin:0;padding:28px 32px;background:#0e1116;color:#e8ecf3;
+      font-family:"Segoe UI",system-ui,sans-serif}
+ h1{font-size:18px;margin:0 0 6px;font-weight:600}
+ p.sub{color:#8b94a3;font-size:13px;margin:0 0 26px}
+ h2{font-size:14px;margin:26px 0 12px;font-weight:600;color:#c8d1de}
+ .row{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-end}
+ .cell{display:flex;flex-direction:column;align-items:center;gap:8px}
+ .cell span{font-size:11px;color:#8b94a3}
+ .box{width:132px;height:132px;border-radius:10px;display:flex;
+      align-items:center;justify-content:center}
+ .checker{background-color:#fff;
+   background-image:linear-gradient(45deg,#d7dce3 25%,transparent 25%),
+     linear-gradient(-45deg,#d7dce3 25%,transparent 25%),
+     linear-gradient(45deg,transparent 75%,#d7dce3 75%),
+     linear-gradient(-45deg,transparent 75%,#d7dce3 75%);
+   background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0}
+ .light{background:#f4f6f9}
+ .dark{background:#161b23;border:1px solid #262d38}
+ .plate{background:#12151C}
+ .wordmark{width:auto;height:auto;padding:14px 22px}
+ .wordmark img{width:420px;display:block}
+ .note{font-size:12px;color:#8b94a3;line-height:1.8;margin-top:28px;
+       border-top:1px solid #262d38;padding-top:14px}
+ code{color:#9CC45C}
+</style></head><body>
+<h1>gisserver / r-mapserver — 透明背景图标</h1>
+<p class="sub">只保留三联折叠地图 mark，去掉深色圆角底板；同一份文件在浅底 / 深底 / 棋盘格上都不出现黑方块。</p>
+
+<h2>棋盘格（验证 alpha 透明）</h2>
+<div class="row" id="rowCheck"></div>
+<h2>浅色底（侧边栏 / 登录页）</h2>
+<div class="row" id="rowLight"></div>
+<h2>深色底（暗色主题 / 桌面图标）</h2>
+<div class="row" id="rowDark"></div>
+<h2>横排字标（原本就是透明背景）</h2>
+<div class="row">
+  <div class="cell"><div class="box wordmark light"><img src="png/logo-horizontal-on-light.png"></div><span>浅底 → 深色字</span></div>
+  <div class="cell"><div class="box wordmark dark"><img src="png/logo-horizontal-on-dark.png"></div><span>深底 → 浅色字</span></div>
+</div>
+<div class="note">
+透明版：<code>transparent/png/</code>、<code>transparent/ico/</code>、<code>transparent/svg/</code><br>
+带底板原版（存档）：<code>png/</code>、<code>ico/</code>、<code>svg/icon.svg</code><br>
+复现命令：<code>python render/build_transparent.py</code>
+</div>
+<script>
+const sizes=[16,24,32,48,64,128,256,512];
+const rows=[['rowCheck','checker'],['rowLight','light'],['rowDark','dark']];
+for(const [id,cls] of rows){
+  const el=document.getElementById(id);
+  for(const s of sizes){
+    const show=Math.min(s,110);
+    const c=document.createElement('div');c.className='cell';
+    c.innerHTML='<div class="box '+cls+'"><img src="png/icon_'+s+'.png" '+
+      'style="width:'+show+'px;height:'+show+'px"></div><span>'+s+' px</span>';
+    el.appendChild(c);
+  }
+}
+</script></body></html>
