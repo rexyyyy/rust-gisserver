@@ -23,6 +23,11 @@ installscript/nssm/nssm224.zip
 # installscript PDF 转换器依赖（不要入库，需要时 npm install）
 installscript/node_modules/
 
+# 数据库初始化工具编译产物（CMake / Qt 构建目录与目标文件）
+tools/db-init-wx/build/
+tools/db-init/build*/
+tools/db-init-wx/*.obj
+
 # 数据库安装包（几十 MB，用户自备）
 installscript/数据库/
 
@@ -39,6 +44,14 @@ installscript/数据库/
 /dist/*.zip
 /manager/deploy.zip
 /installscript/nssm
+
+# 安装包交付物（Setup.exe / dll / 说明书 PDF 等，体积大，不入库）
+/dist/
+
+# 本地损坏的 git 备份目录与临时打包文件
+/.git.broken-*/
+/.trae-html-share-packages/
+/rust-gisserver-windows-install.zip
 
 # Local deployment copies and editor state
 /test-deploy/
