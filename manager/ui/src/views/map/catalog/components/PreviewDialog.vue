@@ -117,6 +117,52 @@ const hiddenCount = computed(() => (data.value.endpoints || []).length - shownEn
 // 对 MVT：拼上 ?style=<base64> 把后端存的自定义样式注入预览页
 const previewUrl = ref('');
 
+const PREVIEW_FILES = new Set(['viewer.html', 'viewer_arcgis.html', 'viewer_mvt.html', 'viewer_projected.html', 'cesium.html']);
+
+/** Keep all engine-generated previews on the manager static site, including legacy paths. */
+function normalizePreviewUrl(raw: string): string {
+  if (!raw) return '';
+  try {
+    const url = new URL(raw, window.location.origin);
+    const file = url.pathname.split('/').pop() || '';
+    if (!PREVIEW_FILES.has(file)) return raw;
+    url.pathname = `/preview/${file}`;
+    const name = url.searchParams.get('name');
+    if (file !== 'cesium.html' && !url.searchParams.get('layer') && name) {
+      url.searchParams.set('layer', name);
+      url.searchParams.delete('name');
+    }
+    if (!url.searchParams.get('base')) {
+      url.searchParams.set('base', `${window.location.protocol}//${window.location.hostname}:8080`);
+    }
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return raw;
+  }
+}
+
+/** Older engines may omit the built-in preview endpoint; derive it from the ledger row. */
+function fallbackPreviewUrl(row: PublishedVO): string {
+  const kind = row.mapserverKind || '';
+  const name = row.layerName;
+  const grid = row.grid?.id || (kind === 'arcgis' ? `arcgis_${name}` : '');
+  let file = 'viewer.html';
+  const params = new URLSearchParams({ layer: name });
+  if (kind === 'postgis') {
+    file = 'viewer_mvt.html';
+    params.set('kind', kind);
+    if (grid) params.set('grid', grid);
+  } else if (kind === 'arcgis') {
+    file = 'viewer_arcgis.html';
+    if (grid) params.set('grid', grid);
+  } else if (kind === '3dtiles' || kind === 'terrain') {
+    file = 'cesium.html';
+    params.delete('layer');
+    params.set(kind === 'terrain' ? 'terrain' : 'name', name);
+  }
+  return normalizePreviewUrl(`/preview/${file}?${params.toString()}`);
+}
+
 async function buildPreviewUrl(baseUrl: string, row: PublishedVO): Promise<string> {
   if (!baseUrl || !baseUrl.includes('viewer_mvt')) return baseUrl;
   try {
@@ -144,8 +190,9 @@ const open = async (row: PublishedVO) => {
   try {
     data.value = (await listPublishedEndpoints(row.id)).data;
     state.value = data.value.state || row.state;
-    const baseUrl = data.value.endpoints.find((e) => e.name.startsWith(t('map.auto.builtInPreview')))?.url || '';
-    previewUrl.value = await buildPreviewUrl(baseUrl, row);
+    const endpointUrl = data.value.endpoints.find((e) => e.name.startsWith(t('map.auto.builtInPreview')))?.url || '';
+    const baseUrl = endpointUrl || (data.value.found ? fallbackPreviewUrl(row) : '');
+    previewUrl.value = await buildPreviewUrl(normalizePreviewUrl(baseUrl), row);
   } finally {
     loading.value = false;
   }

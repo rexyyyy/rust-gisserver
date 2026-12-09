@@ -298,7 +298,8 @@ const preview = () => {
   // everywhere (localhost dev, Docker/WSL, remote server, prod domain).
   // Manager (6180) and map-api (8080) share the same host; just swap the port.
   const base = `${window.location.protocol}//${window.location.hostname}:8080`;
-  const url = `/preview/viewer_mvt.html?layer=${name.value}&kind=${kind.value}&base=${base}`;
+  const params = new URLSearchParams({ layer: name.value, kind: kind.value, base });
+  const url = `/preview/viewer_mvt.html?${params.toString()}`;
   window.open(url, '_blank');
 };
 </script>

@@ -1,6 +1,6 @@
 import axios, { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { useUserStore } from '@/store/modules/user';
-import { getToken } from '@/utils/auth';
+import { getToken, removeToken } from '@/utils/auth';
 import { tansParams, blobValidate } from '@/utils/common';
 import cache from '@/plugins/cache';
 import { HttpStatus } from '@/enums/RespEnum';
@@ -16,6 +16,34 @@ const encryptHeader = 'encrypt-key';
 let downloadLoadingInstance: LoadingInstance;
 // 是否显示重新登录
 export const isRelogin = { show: false };
+
+// 401 统一处理：清理前端失效 token 与用户状态，然后跳转登录页（不再弹确认框）
+const redirectToLogin = () => {
+  if (isRelogin.show) {
+    return;
+  }
+  isRelogin.show = true;
+
+  try {
+    const store = useUserStore();
+    store.token = '';
+    store.roles = [];
+    store.permissions = [];
+  } catch {
+    // Pinia 尚未初始化时忽略
+  }
+  removeToken();
+
+  const current = router.currentRoute.value;
+  if (current?.path === '/login') {
+    isRelogin.show = false;
+    return;
+  }
+  const redirect = encodeURIComponent(current?.fullPath || '/');
+  router.replace({ path: '/login', query: { redirect } }).finally(() => {
+    isRelogin.show = false;
+  });
+};
 export const globalHeaders = () => {
   return {
     Authorization: 'Bearer ' + getToken(),
@@ -132,27 +160,9 @@ service.interceptors.response.use(
       return res.data;
     }
     if (code === 401) {
-      // prettier-ignore
-      if (!isRelogin.show) {
-        isRelogin.show = true;
-        ElMessageBox.confirm(i18n.global.t('misc.auto.loginStatus'), i18n.global.t('misc.auto.systemMessage'), {
-          confirmButtonText: i18n.global.t('misc.auto.text18'),
-          cancelButtonText: i18n.global.t('misc.auto.cancel'),
-          type: 'warning'
-        }).then(() => {
-          isRelogin.show = false;
-          useUserStore().logout().then(() => {
-            router.replace({
-              path: '/login',
-              query: {
-                redirect: encodeURIComponent(router.currentRoute.value.fullPath || '/')
-              }
-            })
-          });
-        }).catch(() => {
-          isRelogin.show = false;
-        });
-      }
+      // token 无效/过期：清理本地凭据并直接跳转登录页
+      ElMessage({ message: i18n.global.t('misc.auto.loginStatus'), type: 'warning' });
+      redirectToLogin();
       return Promise.reject(i18n.global.t('misc.auto.of'));
     } else if (code === HttpStatus.SERVER_ERROR) {
       ElMessage({ message: msg, type: 'error' });
@@ -168,6 +178,11 @@ service.interceptors.response.use(
     }
   },
   (error: any) => {
+    // 后端直接返回 HTTP 401（token 过期/无效）时同样清理并跳转登录
+    if (error?.response?.status === 401) {
+      redirectToLogin();
+      return Promise.reject(error);
+    }
     let { message } = error;
     if (message == 'Network Error') {
       message = i18n.global.t('misc.auto.text19');

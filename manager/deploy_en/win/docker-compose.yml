@@ -28,6 +28,9 @@ services:
       POSTGRES_PASSWORD: ${MAPSERVER_DB_PASSWORD:-123456}
     ports:
       - "${MAPSERVER_DB_PORT:-5432}:5432"
+      # 三个服务共享同一网络命名空间，统一由 postgis 容器发布端口
+      - "8080:8080"
+      - "6180:6180"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ../../backend/sql:/sql:ro
@@ -45,6 +48,8 @@ services:
       dockerfile: mapserver/Dockerfile
     image: gis/map-api:0.1
     container_name: gis-map-api
+    # 与 postgis 共享网络命名空间（同容器同网络），内部统一用 127.0.0.1
+    network_mode: "service:postgis"
     depends_on:
       postgis:
         condition: service_healthy
@@ -55,8 +60,6 @@ services:
       - ../../deploy/config/mapserver:/app/config.template:ro
       - map_cache:/app/cache
       - ${GISDATA_DIR:-./gisdata}:/app/data:ro
-    ports:
-      - "8080:8080"
     restart: unless-stopped
 
   manager:
@@ -65,9 +68,13 @@ services:
       dockerfile: Dockerfile
     image: gis/manager:0.1
     container_name: gis-manager
+    # 与 map-api 共享网络命名空间，配置内用 127.0.0.1:8080 / 127.0.0.1:5432
+    network_mode: "service:map-api"
     depends_on:
       postgis:
         condition: service_healthy
+      map-api:
+        condition: service_started
     environment:
       MAPSERVER_DB_PASSWORD: ${MAPSERVER_DB_PASSWORD:-123456}
       MANAGER_JWT_SECRET: ${MANAGER_JWT_SECRET:?MANAGER_JWT_SECRET 未设置，请在 .env 中配置}
@@ -76,8 +83,6 @@ services:
     volumes:
       - ../../deploy/config/manager:/app/config.template:ro
       - mgr_storage:/app/storage
-    ports:
-      - "6180:6180"
     restart: unless-stopped
 
 volumes:

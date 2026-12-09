@@ -2,11 +2,13 @@
 #  rust-gisserver database bootstrap (Windows, one-shot)
 #  Usage (works from ANY working directory):
 #    powershell -ExecutionPolicy Bypass -File init_all.ps1 -Password "123456"
-#    powershell -ExecutionPolicy Bypass -File init_all.ps1 -Port 5432 -Password "123456"
+#    powershell -ExecutionPolicy Bypass -File init_all.ps1 -DBHost 192.168.1.10 -Port 5432 -DBUser postgres -DBName mapserver-manager
+#  Password can also be supplied via RGS_DB_PASSWORD (preferred: no process-list exposure).
 #  Runs 01-init-database.sql, system.sql, map.sql in order.
 #  Stops on the FIRST error (ON_ERROR_STOP=1 + $LASTEXITCODE check) - no false success.
 # ====================================================================
 param(
+    [string] $DBHost   = "127.0.0.1",
     [int]    $Port     = 5432,
     [string] $DBUser   = "postgres",
     [string] $DBName   = "mapserver-manager",
@@ -52,6 +54,9 @@ Write-Host "psql: $psql"
 
 # ---- password ----
 if ([string]::IsNullOrEmpty($Password)) {
+    $Password = $env:RGS_DB_PASSWORD
+}
+if ([string]::IsNullOrEmpty($Password)) {
     $secure = Read-Host "Password for PostgreSQL user '$DBUser'" -AsSecureString
     $Password = [Runtime.InteropServices.Marshal]::PtrToStringUni(
         [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
@@ -70,7 +75,7 @@ foreach ($step in $steps) {
     $file = Join-Path $sqlDir $step.File
     if (-not (Test-Path $file)) { Write-Fail "SQL file not found: $file" }
     Write-Step $step.Name
-    $psqlArgs = @('-X', '-v', 'ON_ERROR_STOP=1', '-U', $DBUser, '-p', "$Port")
+    $psqlArgs = @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $DBHost, '-U', $DBUser, '-p', "$Port")
     if ($step.Db) { $psqlArgs += @('-d', $step.Db) }
     $psqlArgs += @('-f', $file)
     & $psql @psqlArgs
@@ -82,7 +87,7 @@ foreach ($step in $steps) {
 # ---- verification ----
 Write-Step 'Verify'
 $verifySql = "SELECT extname, extversion FROM pg_extension WHERE extname = 'postgis'; SELECT count(*) AS base_tables FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';"
-& $psql -X -U $DBUser -p $Port -d $DBName -c $verifySql
+& $psql -X -h $DBHost -U $DBUser -p $Port -d $DBName -c $verifySql
 if ($LASTEXITCODE -ne 0) { Write-Fail 'Verification query failed.' }
 
 Write-Host "`n[DONE] Database initialized." -ForegroundColor Green

@@ -57,13 +57,17 @@ export const useUserStore = defineStore('user', () => {
     return Promise.reject(err);
   };
 
-  // 注销
+  // 注销：先清理本地凭据，再尽力通知后端（token 已失效时后端会返回 401）
   const logout = async (): Promise<void> => {
-    await logoutApi();
     token.value = '';
     roles.value = [];
     permissions.value = [];
     removeToken();
+    try {
+      await logoutApi();
+    } catch {
+      // token 已失效属于预期情况，忽略即可
+    }
   };
 
   const setAvatar = (value: string) => {

@@ -469,8 +469,9 @@ const onWsChange = async () => {
   await Promise.all([loadStores(), load()]);
 };
 
-/** 资源 → 已发布服务（同一资源可能被发布成多个服务，逐个列出用于状态展示） */
-const publishedOf = (row: ResourceVO) => published.value.filter((p) => p.resourceId === row.id);
+/** 资源 → 当前已发布服务；删除发布仅表示未发布，不影响资源本身。 */
+const publishedOf = (row: ResourceVO) =>
+  published.value.filter((p) => p.resourceId === row.id && p.delFlag === 0 && p.state !== 'deleted');
 
 /** 3dtiles / terrain 本身按 WGS 84/ECEF 规范渲染，不需要也不记录 EPSG，
  *  源坐标系可疑校验与自定义坐标/网格标记都应跳过这两类。 */

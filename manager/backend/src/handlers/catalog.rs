@@ -312,9 +312,15 @@ pub struct WorkspaceBody {
 
 /// Normalize user-entered path: `\` → `/`, append trailing `/`, keep empty as empty.
 fn normalize_data_root(raw: &str) -> String {
-    let s = raw.trim().replace('\\', "/");
+    let mut s = raw.trim().replace('\\', "/");
     if s.is_empty() {
         return String::new();
+    }
+    // Windows 盘符统一大写，避免与 map-api 的路径守卫出现大小写差异
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[1] == b':' && b[0].is_ascii_lowercase() {
+        let drive = (b[0] as char).to_ascii_uppercase().to_string();
+        s.replace_range(0..1, &drive);
     }
     if s.ends_with('/') {
         s
@@ -762,10 +768,65 @@ async fn load_store(state: &AppState, id: i64) -> AppResult<StoreRow> {
     let sql = format!("{STORE_SELECT} WHERE id = $1 AND del_flag = 0");
     let c = conn(&state.pool).await?;
     let rows = c.query(&sql, &[&id]).await?;
-    let row = rows.first().map(row_to_store).ok_or_else(|| {
+    rows.first().map(row_to_store).ok_or_else(|| {
         AppError::Msg(format!("数据存储不存在：{id}"))
-    })?;
-    decrypt_store_dsn(state, row)
+    })
+}
+
+/// 默认工作区 ws1 的数据根兜底：为空时写入安装目录下的 `data/`。
+///
+/// 安装目录取自 `manager.exe` 的上级目录（`<安装根>/bin/manager.exe`）；
+/// 开发环境或容器内退化为进程当前工作目录下的 `data/`。登录成功后调用一次，幂等。
+pub(crate) async fn ensure_default_workspace_root(state: &AppState) -> AppResult<()> {
+    let c = conn(&state.pool).await?;
+    let row = c
+        .query_opt(
+            "SELECT coalesce(data_root,'') FROM sys_workspace WHERE name = 'ws1' AND del_flag = 0 LIMIT 1",
+            &[],
+        )
+        .await?;
+    let Some(row) = row else { return Ok(()) };
+    let current: String = row.get(0);
+    if !current.trim().is_empty() {
+        return Ok(());
+    }
+
+    let root = normalize_data_root(&default_workspace_data_root().to_string_lossy());
+    if root.is_empty() {
+        return Ok(());
+    }
+    c.execute(
+        "UPDATE sys_workspace SET data_root = $1, update_time = now() WHERE name = 'ws1' AND del_flag = 0",
+        &[&root],
+    )
+    .await?;
+    if let Err(e) = std::fs::create_dir_all(&root) {
+        tracing::warn!("创建工作空间数据根失败 {root}：{e}");
+    }
+    ensure_std_subdirs(&root)?;
+    tracing::info!("默认工作区 ws1 数据根已初始化为 {root}");
+    Ok(())
+}
+
+/// 安装目录下的 `data/`：`<安装根>/bin/manager.exe` → `<安装根>/data`；
+/// 其他布局（开发 target、容器 /app）取当前工作目录下的 `data/`。
+fn default_workspace_data_root() -> std::path::PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let is_bin = dir
+                .file_name()
+                .map(|n| n.eq_ignore_ascii_case("bin"))
+                .unwrap_or(false);
+            if is_bin {
+                if let Some(install_root) = dir.parent() {
+                    return install_root.join("data");
+                }
+            }
+        }
+    }
+    std::env::current_dir()
+        .map(|d| d.join("data"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("data"))
 }
 
 /// 读取工作空间当前数据根（UI 可运行时修改，不能被 map-api 启动配置缓存住）。
@@ -786,14 +847,6 @@ async fn workspace_data_root(state: &AppState, workspace_id: i64) -> AppResult<S
         return Err(AppError::Param("该工作空间未配置数据根目录".to_string()));
     }
     Ok(root)
-}
-
-/// `sys_store.pg_dsn` 以密文落库，读出后统一在这里解密（历史明文原样返回）。
-fn decrypt_store_dsn(state: &AppState, mut row: StoreRow) -> AppResult<StoreRow> {
-    row.pg_dsn = state.dsn.decrypt(&row.pg_dsn).map_err(|e| {
-        AppError::Msg(format!("数据存储 {} 的 DSN 解密失败：{e}", row.id))
-    })?;
-    Ok(row)
 }
 
 /// Number of published layers linked to this store's resources. `state <> 'deleted'`
@@ -880,55 +933,6 @@ fn store_json(s: &StoreRow, extra: Option<&Value>) -> Value {
     v
 }
 
-/// 启动时把历史明文 DSN 迁移为密文（幂等：已带 `enc:v1:` 前缀的跳过）。
-pub async fn migrate_plaintext_dsns(state: &AppState) {
-    let c = match conn(&state.pool).await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("DSN 迁移跳过：{e:?}");
-            return;
-        }
-    };
-    let rows = match c
-        .query(
-            // 含软删除行：已逻辑删除的 Store 也不应留下明文口令。
-            "SELECT id, coalesce(pg_dsn,'') FROM sys_store WHERE coalesce(pg_dsn,'') <> ''",
-            &[],
-        )
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!("DSN 迁移查询失败：{e}");
-            return;
-        }
-    };
-    let mut migrated = 0usize;
-    for r in rows {
-        let id: i64 = r.get(0);
-        let dsn: String = r.get(1);
-        if dsn.starts_with("enc:v1:") {
-            continue;
-        }
-        match state.dsn.encrypt(&dsn) {
-            Ok(enc) => {
-                if let Err(e) = c
-                    .execute("UPDATE sys_store SET pg_dsn=$2 WHERE id=$1", &[&id, &enc])
-                    .await
-                {
-                    tracing::warn!(store_id = id, "DSN 迁移写库失败：{e}");
-                } else {
-                    migrated += 1;
-                }
-            }
-            Err(e) => tracing::warn!(store_id = id, "DSN 迁移加密失败：{e}"),
-        }
-    }
-    if migrated > 0 {
-        tracing::info!("已将 {migrated} 条历史明文 DSN 迁移为密文");
-    }
-}
-
 /// `GET /map/catalog/stores?workspaceId=` — Store list (incl. resource counts).
 pub async fn store_list(
     State(state): State<Arc<AppState>>,
@@ -974,12 +978,7 @@ pub async fn store_list(
     let items: Vec<Value> = rows
         .iter()
         .map(|r| {
-            let mut s = row_to_store(r);
-            // 列表只展示掩码；解密失败时降级为空串，不阻断整页。
-            s.pg_dsn = state.dsn.decrypt(&s.pg_dsn).unwrap_or_else(|e| {
-                tracing::warn!(store_id = s.id, "DSN 解密失败：{e}");
-                String::new()
-            });
+            let s = row_to_store(r);
             store_json(
                 &s,
                 Some(&json!({
@@ -1037,11 +1036,8 @@ pub async fn store_add(
             row.name
         )));
     }
-    // DSN 密文落库；响应仍用内存里的明文做掩码，不回传。
-    let stored_dsn = state
-        .dsn
-        .encrypt(&row.pg_dsn)
-        .map_err(|e| AppError::Msg(format!("DSN 加密失败：{e}")))?;
+    // DSN is stored as plain text; responses still mask the password.
+    let stored_dsn = row.pg_dsn.clone();
     let id: i64 = c
         .query_opt(
             "INSERT INTO sys_store (workspace_id, name, store_type, base_path, pg_dsn, pg_schema, remark) \
@@ -1071,6 +1067,7 @@ pub async fn store_update(
     AxumPath(id): AxumPath<i64>,
     Json(body): Json<StoreBody>,
 ) -> AppResult<Json<Resp<Value>>> {
+    // Loading metadata for edit must not depend on the old DSN key; a new DSN can repair it.
     let cur = load_store(&state, id).await?;
     let published = store_published_count(&state, id).await?;
     if published > 0 {
@@ -1097,10 +1094,7 @@ pub async fn store_update(
     }
     row.id = id;
     row.workspace_id = body.workspace_id;
-    let stored_dsn = state
-        .dsn
-        .encrypt(&row.pg_dsn)
-        .map_err(|e| AppError::Msg(format!("DSN 加密失败：{e}")))?;
+    let stored_dsn = row.pg_dsn.clone();
     let c = conn(&state.pool).await?;
     let n = c
         .execute(
@@ -1130,6 +1124,7 @@ pub async fn store_remove(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<i64>,
 ) -> AppResult<Json<Resp<Value>>> {
+    // Deletion only updates metadata and must remain available after a key change.
     let store = load_store(&state, id).await?;
     let published = store_published_count(&state, id).await?;
     if published > 0 {
@@ -2207,7 +2202,6 @@ async fn load_resource_with_store(
         .first()
         .map(row_to_store)
         .ok_or_else(|| AppError::Msg(format!("所属 Store 不存在或已删除：{}", res.store_id)))?;
-    let store = decrypt_store_dsn(state, store)?;
     Ok((res, store))
 }
 
@@ -2643,15 +2637,40 @@ pub async fn publish(
 
     let data_root = workspace_data_root(&state, store.workspace_id).await?;
     let q = format!("data_root={}", qs_encode(&data_root));
-    let data = upstream_json(
+    let mut data = upstream_json(
         &state,
         reqwest::Method::POST,
         "/admin/services",
         Some(&q),
-        Some(body),
+        Some(body.clone()),
     )
     .await?;
+    // Re-publishing from the trash must explicitly restore the engine state;
+    // catalog scans intentionally preserve `deleted` across reloads.
+    let reactivating = data.get("served").and_then(|v| v.as_bool()) != Some(true)
+        && data.get("skip_reason").and_then(|v| v.as_str()) == Some("deleted");
+    if reactivating {
+        set_layer_state(&state, &cap.kind, &layer_name, "active").await?;
+        data = match upstream_json(
+            &state,
+            reqwest::Method::POST,
+            "/admin/services",
+            Some(&q),
+            Some(body),
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = set_layer_state(&state, &cap.kind, &layer_name, "deleted").await;
+                return Err(e);
+            }
+        };
+    }
     if data.get("served").and_then(|v| v.as_bool()) != Some(true) {
+        if reactivating {
+            let _ = set_layer_state(&state, &cap.kind, &layer_name, "deleted").await;
+        }
         let why = data
             .get("skip_reason")
             .and_then(|v| v.as_str())

@@ -144,12 +144,13 @@ pub async fn login(
         return Err(AppError::bad("账号已停用，请联系管理员"));
     }
 
-    // 从未修改过密码 → 首登强制改密
-    let need_change = row
-        .try_get::<_, Option<chrono::NaiveDateTime>>("pwd_update_date")
-        .ok()
-        .flatten()
-        .is_none();
+    // 默认工作区 ws1 数据根兜底：为空时写入安装目录下的 data/（幂等）
+    if let Err(e) = crate::handlers::catalog::ensure_default_workspace_root(&state).await {
+        tracing::warn!("默认工作区数据根检查失败：{e}");
+    }
+
+    // 首登强制改密已关闭：始终返回 needChangePwd=false
+    let need_change = false;
 
     let mut user = crate::models::user_from_row(row, false);
     user.password = None;

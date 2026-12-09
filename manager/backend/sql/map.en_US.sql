@@ -204,7 +204,7 @@ comment on column sys_engine.is_default is 'Default engine: admin proxy /map/* f
 
 -- Seed: local mapserve (idempotent; base_url does not overwrite existing env config)
 insert into sys_engine (engine_id, engine_name, engine_type, base_url, status, is_default, sort, remark)
-values ('mapserve', 'rust-gisserver mapserve', 'rust-gisserver', 'http://map-api:8080', '0', '1', 0,
+values ('mapserve', 'rust-gisserver mapserve', 'rust-gisserver', 'http://127.0.0.1:8080', '0', '1', 0,
         'Local rust-gisserver service plane (seed value; change base_url per environment)')
 on conflict (engine_id) do nothing;
 
