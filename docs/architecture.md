@@ -14,8 +14,8 @@ rust-gisserver/
 └── run-env/        运行时安装目录：config / web / 日志 / 可执行文件
 ```
 
-- `gisserver`、`mapserver`、`manager` 版本号统一为 `0.8.x`。
-- `mapserver` 与 `manager` 通过 path 依赖引用 `gisserver`；发布时 Cargo 自动剥离 path，改用 crates.io 版本。
+- `gisserver` 与 `mapserver` 版本保持同步（当前 `0.8.3`）；`manager` 走独立版本线（当前 `1.0.0`）。
+- `mapserver` 仅通过 crates.io 版本依赖引用 `gisserver`（不使用 path），因此只含 `mapserver/` 的仓库克隆也能解析构建；`manager` 是独立 package，不依赖 `gisserver`。
 
 ## 2. gisserver 核心库
 
@@ -111,6 +111,6 @@ Feature 约定：
 
 ## 7. 版本与发布
 
-- 核心库 `gisserver` 发布至 crates.io，当前版本 `0.8.1`；
+- 核心库 `gisserver` 与地图引擎 `r-mapserver` 发布至 crates.io，当前版本 `0.8.3`；
 - 仓库地址：<https://github.com/rexyyyy/rust-gisserver>；
-- `mapserver`、`manager` 作为应用组件随仓库发布，不单独上传 crates.io。
+- `manager` 作为应用组件随仓库发布，不上传 crates.io；`mapserver` 目录对应 crates.io 上的 `r-mapserver` 包（lib target 名为 `map_api`）。
